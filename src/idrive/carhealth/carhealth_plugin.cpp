@@ -1,7 +1,7 @@
 // libNbtCarHealth.so - "Car health" entry under Vehicle Info (HMI plugin, /var/opt/hmi/data/rw/Plugins/NbtCarHealth).
 //
-// Opening the entry shows page 10: up to 40 live rows that nbt_health (src/health/nbt_health.c, its own process started by
-// boot.sh) writes to /fs/ram3/nbt-health.txt: coolant, battery, engine, intake air, boost, odometer, faults. While the
+// Opening the entry shows page 10: up to 40 live rows that nbt_health (src/health/nbt_health.c, its own process, started by
+// this plugin through health-start.sh when the page opens) writes to /fs/ram3/nbt-health.txt: coolant, battery, engine, intake air, boost, odometer, faults. While the
 // page has focus this plugin refreshes the rows every second and touches /fs/ram3/nbt-health-active, which is what makes
 // nbt_health talk to the car; nothing is asked of the car while the page is closed. Separate from the Android Auto plugin
 // so neither can break the other.
@@ -9,7 +9,7 @@
 // Rows are raDataModel labels filled with updateModel(id, const char*), exported by this car's libAppFramework
 // (swfl_00001289). Guard: /fs/ram3/nbt-health-trying exists while the rows are pushed for the first time in an HMI
 // start; if iDrive restarts during that, the next load finds it and leaves the page empty for the rest of the boot.
-// Disable for good: touch /var/opt/hmi/data/rw/NbtAndroidAutoRT/health.off. Log: /fs/ram3/nbt-carhealth.log.
+// Disable for good: touch /var/opt/hmi/data/rw/NbtCarHealthRT/health.off. Log: /fs/ram3/nbt-carhealth.log.
 // ABI as aa_entry_plugin.cpp and valinet's NbtReboot plugin (car-tested PluginApp ctor, addHandler(state, 1 = focus)).
 #include "../nbt_image_abi.hpp"
 #include <fcntl.h>
@@ -18,6 +18,12 @@
 #include <string.h>
 #include <time.h>
 #include <sys/stat.h>
+#include <signal.h>
+#ifdef NBT_OPEN_TOOLCHAIN
+#include "../qnx_spawn_compat.h"   // the open sysroot has no <spawn.h>
+#else
+#include <spawn.h>
+#endif
 #include <new>
 namespace bmw {
 class IDispatcher; class Bundle; class IPluginApp;
@@ -50,7 +56,10 @@ const char* const kActive="/fs/ram3/nbt-health-active";
 const char* const kOut="/fs/ram3/nbt-health.txt";
 const char* const kDetail="/fs/ram3/nbt-health-detail.txt";
 const char* const kTrying="/fs/ram3/nbt-health-trying";
-const char* const kOff="/var/opt/hmi/data/rw/NbtAndroidAutoRT/health.off";
+// own package folder since 2026-12-14, so Car health works with any Android Auto / CarPlay build (or none)
+const char* const kPkg="/var/opt/hmi/data/rw/NbtCarHealthRT";
+const char* const kOff="/var/opt/hmi/data/rw/NbtCarHealthRT/health.off";
+const char* const kStart="/var/opt/hmi/data/rw/NbtCarHealthRT/health-start.sh";
 const char* const kLog="/fs/ram3/nbt-carhealth.log";
 
 bmw::PluginApp* g_app=0;
@@ -115,6 +124,29 @@ public:
 };
 Poll g_poll;
 
+// starts nbt_health through health-start.sh (which does nothing when it already runs). Called when the page opens;
+// QNX spawn() into a new process group, no zombie, stdio /dev/null, as aa_entry_plugin.cpp starts boot.sh. Once per 30 s.
+long g_lastLaunch=0;
+void launchHealth() {
+    long t=uptime_s();
+    if(g_lastLaunch&&t-g_lastLaunch<30)return;
+    g_lastLaunch=t;
+    if(access(kStart,R_OK)!=0){plog("no health-start.sh");return;}
+    int nul=open("/dev/null",O_RDWR);
+    if(nul<0)return;
+    int fdmap[3]={nul,nul,nul};
+    struct inheritance inh;
+    memset(&inh,0,sizeof(inh));
+    inh.flags=SPAWN_SETGROUP|SPAWN_SETSIGDEF|SPAWN_SETSIGMASK|SPAWN_NOZOMBIE;
+    inh.pgroup=SPAWN_NEWPGROUP;
+    sigfillset(&inh.sigdefault);
+    sigemptyset(&inh.sigmask);
+    char* argv[]={(char*)"/bin/sh",(char*)kStart,0};
+    char* envp[]={(char*)"PATH=/bin:/usr/bin:/sbin:/usr/sbin:/opt/sys/bin",0};
+    plog(spawn("/bin/sh",3,fdmap,&inh,argv,envp)>=0?"nbt_health start requested":"spawn failed");
+    close(nul);
+}
+
 bool pageVisible(void*,const bmw::Parcel& p) {
     bool visible=false;p.readBool(visible);
     plog(visible?"page visible":"page hidden");
@@ -127,6 +159,7 @@ bool pageFocus(void*,const bmw::Parcel& p) {
     plog(focused?"page focus":"page left");
     g_poll.active=focused&&!g_off;
     if(g_poll.active){
+        launchHealth();
         g_openedAt=uptime_s();
         for(unsigned i=0;i<kRows;++i){g_shown[i][0]=1;g_shown[i][1]=0;}   // push every row again
         if(!g_poll.pending&&g_app){g_poll.pending=true;g_app->post(&g_poll,100);}

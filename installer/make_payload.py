@@ -21,6 +21,7 @@ OUT = REPO / 'installer' / 'payload'
 RT = '/var/opt/hmi/data/rw/NbtAndroidAutoRT'
 PLUGIN = '/var/opt/hmi/data/rw/Plugins/NbtAndroidAuto'
 CARHEALTH = '/var/opt/hmi/data/rw/Plugins/NbtCarHealth'   # "Car health" under Vehicle Info
+CARHEALTH_RT = '/var/opt/hmi/data/rw/NbtCarHealthRT'      # its data reader nbt_health + tables
 ENTRY = REPO / 'build' / 'aa-entry-20261106'
 PROTO = REPO / 'build' / 'native-prototype-20261106' / 'package'
 # (local source, payload name, target path on the car, mode)
@@ -70,11 +71,12 @@ def built_files(built, pem_dir):
     # "Restart system" on the Android Auto page (src/idrive/reboot); the car-specific "gateway" file next to it is left as
     # it is on the car
     result.append((programs / 'nbt_reset', 'rt/nbt_reset', RT + '/nbt_reset', '700'))
-    # Car health page data (src/health/nbt_health.c), started by boot.sh; idle unless the page is open
+    # Car health page data (src/health/nbt_health.c) in its own package since 2026-12-14; the plugin starts it
     if (programs / 'nbt_health').is_file():
-        result.append((programs / 'nbt_health', 'rt/nbt_health', RT + '/nbt_health', '700'))
-        for leaf in ('health.tab', 'faults.tab'):        # value + fault-name tables nbt_health reads (src/health)
-            result.append((REPO / 'src' / 'health' / leaf, 'rt/' + leaf, RT + '/' + leaf, '644'))
+        result.append((programs / 'nbt_health', 'carhealthrt/nbt_health', CARHEALTH_RT + '/nbt_health', '700'))
+        for leaf in ('health.tab', 'faults.tab', 'health-start.sh'):   # tables nbt_health reads + its starter
+            result.append((REPO / 'src' / 'health' / leaf, 'carhealthrt/' + leaf, CARHEALTH_RT + '/' + leaf,
+                           '755' if leaf.endswith('.sh') else '644'))
     # its own HMI plugin under Vehicle Info (src/idrive/carhealth); the installer writes every .manifest last
     if (programs / 'libNbtCarHealth.so').is_file():
         res = built / 'carhealth-resources'

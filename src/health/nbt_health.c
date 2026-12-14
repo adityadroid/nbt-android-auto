@@ -39,7 +39,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define PKG          "/var/opt/hmi/data/rw/NbtAndroidAutoRT"
+#define PKG          "/var/opt/hmi/data/rw/NbtCarHealthRT"   /* own folder since 2026-12-14 */
 #define ACTIVE_FLAG  "/fs/ram3/nbt-health-active"
 #define OUT_FILE     "/fs/ram3/nbt-health.txt"
 #define DETAIL_FILE  "/fs/ram3/nbt-health-detail.txt"   /* DLINES lines per row: the page a row click opens */
