@@ -1,0 +1,78 @@
+--- a/src/android_auto/knob/nbt_cluster.cpp
++++ b/src/android_auto/knob/nbt_cluster.cpp
+@@ -293,6 +293,31 @@
+     if (!f) return false;
+     char buf[160]; size_t n = fread(buf, 1, sizeof(buf) - 1, f); fclose(f); buf[n] = 0;
+     return strstr(buf, "state=running") != 0;
++}
++// ---- track line (Adi's build, 2026-11-19; ported 2026-12-15): while Android Auto / CarPlay is the car's audio source
++// and plays, and no navigation uses the guidance area, a new title shows for kTrackMs in the top text line (6WB), like
++// iDrive's own track pop-up. The roller's track list (nbt_knob, FBlock CA) does not show on this F10 (car 2026-12-15:
++// even the HMI-shaped test lists from our device were ignored), the HUDTerminal text is. File no-hud-track: off.
++const long long kTrackMs = 4000;
++std::string readFirstLine(const char* path) {
++    FILE* f = fopen(path, "r");
++    if (!f) return "";
++    char buf[512]; std::string s;
++    if (fgets(buf, sizeof(buf), f)) s = buf;
++    fclose(f);
++    while (!s.empty() && (s[s.size() - 1] == '\n' || s[s.size() - 1] == '\r')) s.erase(s.size() - 1);
++    return s;
++}
++bool ourSourcePlays() {
++    const std::string src = readFirstLine("/fs/ram3/nbt-aa-source"), aux = readFirstLine("/fs/ram3/nbt-aa-auxsource");
++    if (src.empty() || aux.empty() || src != aux) return false;
++    return readFirstLine("/fs/ram3/nbt-aa-media") == "2";
++}
++std::string nowTitleLine() {
++    FILE* f = fopen("/fs/ram3/nbt-aa-state", "r");
++    bool cp = false;
++    if (f) { char b[160]; size_t n = fread(b, 1, sizeof(b) - 1, f); b[n] = 0; cp = strstr(b, "kind=carplay") != 0; fclose(f); }
++    return readFirstLine(cp ? "/fs/ram3/nbt-cp-nowplaying" : "/fs/ram3/nbt-aa-nowplaying");
+ }
+ std::string unitText(int u) {
+     switch (u) { case 1: return "m"; case 2: case 3: return "km"; case 4: case 5: return "mi"; case 6: return "ft"; case 7: return "yd"; default: return ""; }
+@@ -715,6 +740,10 @@
+     int drawn = -1000; long long drawnAngle = -999; std::string drawnExits, drawnLanes;
+     std::string shownStreet = "\x01", shownDist = "\x01", shownUnit = "\x01", shownShield;
+     int lastBar = -1; unsigned lastBmw = 0;
++    const bool trackOn = access("/var/opt/hmi/data/rw/NbtAndroidAutoRT/no-hud-track", F_OK) != 0;
++    bool trackShown = false;
++    long long trackUntil = 0, nextTrackRead = 0;
++    std::string lastTrack;
+     while (!g_stop && (!seconds || nowMs() - t0 < seconds * 1000LL)) {
+         const long long t = nowMs();
+         Nav n;
+@@ -732,6 +761,7 @@
+         if (g_bmwResults != lastBmw) { if (!bmw || shown) printf("[cluster] iDrive navigation draws: yielding\n"); lastBmw = g_bmwResults; }
+         const bool want = !bmw && fresh && (n.status == 1 || n.status == 3) && (demo || aaRunning());
+         if (want && !shown) {
++            trackShown = false;                          // the guidance takes the area (and the text line) over
+             printf("[cluster] show (%s navigation active)\n", g_6wa ? "6WA" : "6WB");
+             if (g_6wa) {
+                 clearInst(k6waDrawA); clearInst(k6waDrawB);
+@@ -845,6 +875,24 @@
+             } else printf("[cluster] handing the cluster to the iDrive navigation\n");
+             shown = false;
+         }
++        if (trackOn && !demo && !g_6wa && !shown && t >= nextTrackRead) {
++            nextTrackRead = t + 1000;
++            const std::string title = nowTitleLine();
++            const bool playing = !title.empty() && aaRunning() && ourSourcePlays();
++            if (playing && !bmw && title != lastTrack) {
++                const std::string line = ctext::street(title);
++                printf("[cluster] track: %s\n", title.c_str());
++                visible(kArea, true); visible(kStreet, true);
++                streetText(kStreet, line);
++                trackShown = true; trackUntil = t + kTrackMs;
++            }
++            if (playing) lastTrack = title;
++        }
++        if (trackShown && !shown && (t >= trackUntil || bmw)) {
++            // iDrive's own navigation took over: its street text is already there, never blank it
++            if (!bmw) { text(kStreet, ""); visible(kStreet, false); visible(kArea, false); }
++            trackShown = false;
++        }
+         usleep(250000);
+     }
+     if (shown && !(nowMs() < g_bmwUntil)) {

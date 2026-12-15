@@ -52,3 +52,17 @@ NBT root password: Adi types it.
 - **Back to our old build**: `nbt_aa_installer.py --cli uninstall` (valinet), then `./flash-aa-open.sh --install-only`
   (payload in `installer/payload`, built 2026-12-14 with the new Car health layout), then restart.
 - Undo TERMINAL_UI: restore the HU_NBT backup the recipe saved in `nbt-coding/backups/`.
+
+## Done 2026-12-15, and the song title patch
+
+Switched on the car 2026-12-15: TERMINAL_UI coded, valinet installed in slot A, Car health in its own folders. All
+working. One gap: valinet's roller track list (FBlock CA lists from our device) never shows on this F10, neither in the
+cluster nor the HUD, even with HMI-shaped test lists; iDrive's own lists show in the HUD. So our old "song title in the
+text line" feature is ported to valinet's `nbt_cluster` (`patches/valinet/nbt_cluster-track-line.patch`, 4 s per new
+title, file `no-hud-track` in NbtAndroidAutoRT switches it off). Car-tested 2026-12-15.
+
+- Build: `build/valinet-cluster-20261215/` (valinet be19f03d `src/android_auto/knob` + the patch), open toolchain:
+  `i486-pc-nto-qnx6.5.0-g++ -O1 -Wall -D_QNX_SOURCE -std=gnu++0x -Iref nbt_cluster.cpp ref/dsi_client.cpp ref/most/client.cpp -lm -lqnxopen`
+- Install / undo: `.venv/bin/python installer/valinet_cluster_patch.py install|restore|test|status`
+- **After every valinet update** the slot's nbt_cluster is valinet's again: rebuild with the patch on the new source,
+  then `install`.
